@@ -1,6 +1,6 @@
 # Báo cáo Lab Day 17 — Agent Knowledge Base
 
-**Họ tên:** Do Nhat Anh · **MSSV:** 2A202603701 · **Provider / model:** `LLM_PROVIDER=openai` (Groq), `MODEL_STRONG=openai/gpt-oss-120b`, `MODEL_FAST=openai/gpt-oss-20b`
+**Họ tên:** Do Nhat Anh · **MSSV:** 2A202603701 · **Provider / model:** `LLM_PROVIDER=claude-cli`, `MODEL_STRONG=claude-sonnet-5-5`, `MODEL_FAST=claude-haiku-5-5`
 
 ## 0. Đọc repo
 
@@ -46,38 +46,118 @@ Trên 23 câu có gold, recall trung bình là 0,920 (fixed) và 0,935 (heading)
 
 ## 3. Agentic loop
 
-Trace đã ghi cho câu “Can I use the 3D view together with map mode?” dừng sau một bước: judge đánh giá bằng chứng đủ và chọn `answer`. Chưa có trace kiểm chứng cho câu cần `follow_links` hoặc q24/q25. So sánh số lời gọi và token với flat chưa được benchmark.
+| Câu | Số bước | Chuỗi hành động | Dừng vì |
+|---|---:|---|---|
+| "Can I use the 3D view together with map mode?" | 1 | `answer` | judge báo đủ bằng chứng |
+| q24 | 4 | `search` × 3 → `follow_links(graph-nexus)` | hết `max_steps`, vẫn `sufficient=False` |
+| q25 | 4 | `search` × 2 → `follow_links(graph-nexus)` → `open_page(installing-graph-nexus)` | hết `max_steps`, vẫn `sufficient=False` |
+
+Trong 25 câu, 23 câu dừng ở bước 1; chỉ q24 và q25 (unanswerable) đi thêm. Không câu trả lời được nào cần `follow_links`.
+
+So với flat trên 25 câu: 56 lời gọi so với 25 (+31); token vào 56.170 so với 28.304; token ra 4.605 so với 3.071. Chi phí/câu 0,0033 so với 0,0035 USD (judge của agentic chạy bằng model rẻ).
 
 ## 4. Compiled wiki
 
-Wiki build đủ 110 trang, 20 topic và đánh dấu 16 trang gần trùng. `out/index_costs.json` ghi 120 lời gọi, 159.201 token vào, 46.138 token ra, 1.178,2 giây LLM và chi phí ước tính 0,2504 USD. Giá dùng để tính phụ thuộc `PRICE_*` cấu hình; cần xem là ước tính, không phải báo giá Groq đã xác nhận.
+Build đủ 110 trang, 22 chủ đề, 16 trang gần trùng, 44 dòng `CONFLICT` trong `_lint.md`.
 
-Trong `data/wiki/layouts.md` có hai dòng được ghi là xung đột: “Supported layouts include Hierarchy” [examples-view3d] vs. “Layout basics support organic, sequential, and radial arrangements” [graph-nexus]; và “Lens is the default layout for arranging items inside open combos” [graph-nexus-basics-layout-basics] vs. “Default is lens for circular combos and grid for rectangular combos” [graph-nexus-basics-combos]. Dòng thứ hai cần đọc cùng ngữ cảnh loại combo trước khi kết luận là mâu thuẫn thực sự.
+Mâu thuẫn PDF, trích từ `data/wiki/export.md`: "CONFLICT: PDF export has no dependency, because the PDF writer is built into Nexus and nothing needs installing, importing or loading [graph-nexus-features-pdf-export] vs PDF export uses PDFKit and can also use SVG-to-PDFKit [graph-nexus-integrations-third-party-libraries] vs using PDF chart export requires importing PDFKit and optionally SVG-to-PDFKit […about-security]".
 
-Wiki không ghi conflict về PDF dù các trang gốc không thống nhất: trang PDF Export nói PDF writer tích hợp, không cần cài thêm; Security nói cần import PDFKit và có thể dùng SVG-to-PDFKit; Third-party Libraries cũng nói PDF export dùng PDFKit. `_lint.md` ghi “None found” và `conflict_lines = 0`, nên bước lint/compile đã bỏ sót mâu thuẫn quan trọng này.
+Đối chiếu trang gốc:
+
+- `features-pdf-export`, mục Dependencies: "None. The PDF writer is built into Nexus, so there is nothing extra to install, import or load with a script tag."
+- `about-security`: "Using PDF chart export requires importing PDFKit and optionally SVG-to-PDFKit as third-party plugins."
+- `integrations-third-party-libraries`: "PDF export uses PDFKit and can also use SVG-to-PDFKit."
+
+Một dòng khác: mặc định của open combos là `lens` (circular) và `grid` (rectangular) [basics-combos] so với "lens là mặc định" [basics-layout-basics]. Dòng này cần đọc cùng ngữ cảnh loại combo trước khi coi là mâu thuẫn thực sự.
+
+Chi phí index wiki: 132 lời gọi, 207.778 token vào, 83.404 token ra, 1.182 giây LLM, 0,644 USD (ước tính).
 
 ## 5. Knowledge graph
 
-Kết quả deterministic-only đã ghi trong báo cáo chạy trước: 398 node và 1.557 cạnh; gồm 266 Symbol, 110 Page, 11 Section, 11 Object; các quan hệ gồm 434 MENTIONS, 415 MEMBER_OF, 347 LINKS_TO, 110 IN_SECTION, 95 NEXT và 156 RELATED. Đây là số liệu của lượt deterministic-only.
+1.143 node, 4.150 cạnh.
 
-Lượt build LLM hiện tại chưa hoàn tất do Groq trả lỗi rate limit (HTTP 429). `out/triples.jsonl` có 71 triple từ 8 trang; `out/graph.json` hiện chỉ có 10 Page node. Chưa có tổng số triple bị loại theo ontology/evidence và chưa đủ dữ liệu để chọn các triple tiêu biểu hoặc đánh giá false positive. Vì thế không dùng graph hiện tại để kết luận về hiệu quả GraphRAG toàn corpus.
+| Node / quan hệ | Số lượng | Lớp |
+|---|---:|---|
+| Node `Symbol` 266, `Page` 110, `Section` 11, `Object` 11 | 398 | deterministic |
+| Node thực thể: Feature 231, Option 154, Value 93, Component 72, Method 69, Library 49, Mode 47, Event 30 | 745 | LLM |
+| `MENTIONS` 434, `MEMBER_OF` 415, `LINKS_TO` 347, `IN_SECTION` 110, `NEXT` 95 | 1.401 | deterministic |
+| `CONFIGURED_BY` 232, `REQUIRES` 213, `PART_OF` 154, `DEFAULT_IS` 104, `ALTERNATIVE_TO` 70, `INCOMPATIBLE_WITH` 44, `IGNORES` 38, `REPLACED_BY` 21 | 876 | LLM |
+| `MENTIONED_IN` 1.235, `RELATED` 638 | 1.873 | derived |
+
+- Tỉ lệ triple bị loại: model đề xuất 876, giữ 876; sai ontology 0%, sai evidence 0%.
+- 3 triple hữu ích nhất: `shading DEFAULT_IS false` ghi lại giá trị mặc định có thể truy vấn trực tiếp; `GraphNexusChart REQUIRES chart.layout` nêu bước khởi tạo cần thiết; `Font Icons CONFIGURED_BY fontFamily` nối tính năng với tùy chọn cấu hình, có evidence cụ thể.
+- Triple sai lọt qua bộ lọc: `text-to-speech REQUIRES text version of charts`. Evidence chỉ nói đầu ra biểu đồ *có thể được tái sử dụng* bởi trình đọc văn bản/TTS, không nói TTS bắt buộc cần phiên bản văn bản. Bộ lọc kiểm tra ontology và evidence có trích dẫn, nhưng không phát hiện việc quan hệ `REQUIRES` diễn giải quá mạnh câu mô tả khả năng tương thích.
+
+Mẫu ngẫu nhiên để xét (triple — evidence):
+
+- `shading` DEFAULT_IS `false` — "`shading` | false | Shade round nodes like spheres…" [features-3d-view]
+- `GraphNexusChart` REQUIRES `chart.layout` — "The components do not lay out data automatically; call chart.layout()…" [integrations-vue-reference]
+- `Font Icons` CONFIGURED_BY `fontFamily` — "You can set a font family on each individual icon with the `fontFamily` property." [timeline-js-font-icons]
+- `chart.on` ALTERNATIVE_TO `timebar.on` — "you can use the chart.on() and timebar.on() methods…" [basics-events-basics]
+- `text-to-speech` REQUIRES `text version of charts` — "The output can be reused by a text reader or text-to-speech system." [about-accessibility]
 
 ## 6. GraphRAG
 
-q11 được khảo sát trên graph chưa có đầy đủ lớp LLM. Flat top-6 chứa `third-party-libraries`, `about-security`, `basics-architecture`, `graph-nexus`, `features-chart-export` và `features-pdf-export`; trong đó có cả ba trang gold. Graph với hub cut-off có 22 node/35 cạnh; bỏ cut-off tăng lên 122 node/181 cạnh. Cả hai subgraph đều chạm đủ ba trang gold, nhưng danh sách sáu trang đưa vào context chỉ giữ `features-pdf-export` ở cấu hình được ghi. Do thiếu graph đầy đủ và chưa chạy generator cho hai cấu hình, chưa thể so chất lượng câu trả lời; số node tăng mạnh khi bỏ cut-off cho thấy nguy cơ context nhiễu và phình lớn.
+q11 trên đồ thị đầy đủ (gold: pdf-export, about-security, third-party-libraries).
+
+| Cấu hình | Node | Cạnh | Trang gold trong ngữ cảnh | Điểm |
+|---|---:|---:|---|---:|
+| flat (top-6 chunk) | — | — | 3/3 | 0,5 |
+| graph, hub cut-off 40 | 272 | 570 | 2/3 (thiếu about-security) | 0,5 |
+| graph, bỏ cut-off | 384 | 967 | 2/3 (thiếu about-security) | chưa chấm |
+
+6 trang graph đưa vào: features-pdf-export, basics-architecture, features-chart-export, using-with-rollup, using-with-plain-javascript, third-party-libraries.
+
+Bỏ cut-off: số node tăng 272 → 384, 6 trang đưa vào và câu trả lời không đổi. Câu trả lời kết luận "cần PDFKit", không nêu rằng trang PDF Export nói ngược lại.
+
+Giải thích: phép graph expansion bị chi phối bởi các node hub và ngưỡng cắt làm mất đường đi tới `about-security`, dù trang này là một trong các gold source quan trọng. Khi bỏ ngưỡng, context tăng từ 272 lên 384 node nhưng vẫn không thêm được trang gold đó; sáu trang được chọn vẫn thiên về các trang liên quan đến kiến trúc/tích hợp chung. Kết quả trả lời dựa vào các nguồn ủng hộ PDFKit nên chọn một phía của mâu thuẫn, trong khi flat top-6 tình cờ chứa đủ ba gold page nhưng cũng chỉ đạt 0,5 vì không nêu rõ xung đột.
 
 ## 7. Benchmark
 
-Chưa có `out/benchmark.md`; chưa chạy đủ sáu hệ thống × 25 câu. Vì vậy chưa thể báo accuracy, recall, chi phí hòa vốn hay mức đồng thuận judge bằng số liệu.
-
 | system | accuracy | gold-page recall | latency (s) | LLM calls | tokens in / out | cost / q (USD) | errors |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Chưa chạy | — | — | — | — | — | — | — |
+| closed_book | 16% | 0% | 7,72 | 1,0 | 47 / 210 | 0,0022 | 0 |
+| flat | 94% | 93% | 5,56 | 1,0 | 1132 / 123 | 0,0035 | 0 |
+| agentic | 92% | 92% | 11,41 | 2,2 | 2247 / 184 | 0,0033 | 0 |
+| wiki | 82% | 96% | 5,63 | 1,0 | 2106 / 127 | 0,0055 | 0 |
+| graph | 90% | 79% | 6,06 | 1,0 | 2512 / 122 | 0,0062 | 0 |
+| hybrid | 92% | 98% | 7,63 | 1,0 | 2685 / 139 | 0,0068 | 0 |
 
-Không thể xác định hệ thống thắng theo loại câu hoặc kết luận rằng recall giải thích accuracy. Cũng chưa kiểm tra thủ công 5 câu. Khi có benchmark, cần xem riêng q11: đưa đủ gold pages vào context không đảm bảo generator sẽ nhận diện và trình bày đúng mâu thuẫn.
+| Loại câu | closed | flat | agentic | wiki | graph | hybrid |
+|---|---:|---:|---:|---:|---:|---:|
+| single_hop (13) | 12% | 100% | 96% | 81% | 100% | 100% |
+| multi_hop (4) | 25% | 88% | 88% | 75% | 88% | 75% |
+| cross_component (3) | 0% | 100% | 100% | 67% | 67% | 100% |
+| aggregation (2) | 0% | 75% | 75% | 100% | 75% | 75% |
+| conflict (1) | 0% | 50% | 50% | 100% | 50% | 50% |
+| unanswerable (2) | 75% | 100% | 100% | 100% | 100% | 100% |
 
-Giới hạn: bộ đánh giá có 25 câu; đây là một corpus và một cấu hình model. Các giá `PRICE_*` hiện là giá cấu hình ước tính, không được xác thực cho Groq. Output graph chưa hoàn chỉnh vì rate limit; các thống kê graph LLM và kết quả GraphRAG vì thế chỉ là tạm thời.
+**1. Hệ thống thắng theo loại câu.** Số liệu: wiki là hệ duy nhất đạt điểm tối đa ở q11 (conflict) và q07 (aggregation); wiki được 0 ở q09, q16; graph được 0 ở q14.
+Vì sao: wiki có cấu trúc chủ đề và lint `CONFLICT` nên giữ được các nguồn trái chiều, giúp trả lời q11 đúng cách; cùng lúc đó nội dung wiki tổng hợp làm tốt câu tổng hợp q07. Nhưng câu trả lời phụ thuộc chất lượng biên soạn và liên kết chủ đề: q09, q16 cho thấy wiki vẫn bỏ sót hoặc không truy xuất được dữ kiện cụ thể. Flat/hybrid đạt kết quả ổn định hơn trên nhiều loại câu trong lần chạy này; graph có điểm yếu rõ ở q14 do truy hồi thiếu trang migration thích hợp.
+
+**2. Recall và accuracy.** Recall cao mà vẫn sai: wiki q09 và q16 (recall 100%, điểm 0); flat q11 (recall 100%, điểm 0,5). Recall thấp và sai: graph q14 (recall 0%, điểm 0).
+Nhận xét: recall đo việc lấy đúng trang nguồn, không đo việc mô hình đọc và kết hợp đúng bằng chứng. Wiki q09/q16 lấy đủ gold nhưng vẫn trả lời sai/thiếu, còn flat q11 lấy đủ ba trang mà không nhận ra phải nêu mâu thuẫn PDF; đây là lỗi tổng hợp hoặc diễn giải. Ngược lại graph q14 recall 0% cho thấy lỗi truy hồi trực tiếp: không có nguồn gold thì mô hình không thể đưa ra đáp án migration đúng. Vì thế nên xem recall cùng accuracy và kiểm tra câu trả lời, không dùng riêng recall làm đại diện chất lượng.
+
+**3. Điểm hoà vốn.** Số câu hoà vốn = chi phí index / (chi phí/câu của flat − chi phí/câu của hệ đó). Wiki: 0,644 / (0,0035 − 0,0055); graph: 0,741 / (0,0035 − 0,0062). Cả hai mẫu số âm, nên **không bao giờ hoà vốn** về chi phí: mỗi câu hỏi của wiki và graph còn đắt hơn flat.
+
+**4. Judge.** Kiểm tra tay 5 câu: đồng ý 5/5 với điểm judge (0,5 + 0 + 0 + 0,5 + 0,5). Đây chỉ là kiểm tra nhỏ và dùng cùng bộ đáp án; judge cùng model với generator có thể ưu ái phong cách diễn đạt/citation quen thuộc hoặc cùng mắc lỗi diễn giải, nên cần thêm người chấm độc lập và rubric cố định.
+
+**5. Khoảng tin cậy 95%** (bootstrap 1.000 lần trên 25 câu, hiệu accuracy theo điểm %):
+
+| So sánh | Hiệu | Khoảng 95% |
+|---|---:|---|
+| agentic − flat | −2 | [−6; 0] |
+| wiki − flat | −12 | [−26; 2] |
+| graph − flat | −4 | [−12; 0] |
+| hybrid − flat | −2 | [−6; 0] |
+| hybrid − graph | +2 | [−4; 12] |
+
+Mọi khoảng đều chứa 0: chưa đủ bằng chứng hệ nào hơn hệ nào.
+
+**Giới hạn:** 25 câu, một lần chạy, một corpus; judge cùng model với generator. Chạy qua `claude-cli` nên số token là ước lượng, và latency gồm cả thời gian khởi động CLI. Chi phí tính theo giá niêm yết đặt trong `PRICE_*`, không phải tiền thực trả (dùng gói Pro).
 
 ## 8. Khuyến nghị
 
-Với tài liệu SDK thực tế, tôi sẽ dùng heading-based retrieval làm baseline vì recall top-6 đã nhỉnh hơn fixed trong phép đo hiện có (0,935 so với 0,920), đồng thời giữ breadcrumb để truy vấn API chính xác hơn. Với câu hỏi nhiều bước, có thể bổ sung agentic retrieval sau khi đo chi phí và xác nhận trace; chưa có benchmark đủ để khẳng định nó tốt hơn flat RAG. Tôi sẽ không triển khai compiled wiki hoặc GraphRAG chỉ dựa trên lượt chạy này: wiki bỏ sót mâu thuẫn PDF, còn graph mới trích xuất được 8 trang trước khi gặp rate limit. Trước khi chọn kiến trúc, cần hoàn tất benchmark và build graph với giới hạn tốc độ phù hợp.
+> *"Với một bộ tài liệu SDK thật của công ty, tôi sẽ chọn hybrid làm điểm khởi đầu, rồi tối ưu theo tập câu hỏi thực tế."*
+
+Trong lần chạy này, hybrid đạt accuracy 92% và gold-page recall 98%, gần mức accuracy cao nhất của flat (94%) nhưng có recall tốt hơn; đổi lại chi phí mỗi câu cao nhất (0,0068 USD) và latency 7,63 giây. Nếu ưu tiên chi phí và tốc độ, flat là lựa chọn thực dụng hơn: 94%, 0,0035 USD/câu và 5,56 giây. Wiki đáng cân nhắc khi cần phát hiện mâu thuẫn trong tài liệu, nhưng accuracy chỉ 82% và chi phí index 0,644 USD; graph cũng chưa chứng minh lợi ích chi phí với accuracy 90%, recall 79% và index 0,741 USD. Mẫu 25 câu và một lần chạy còn nhỏ, nên tôi sẽ xác nhận bằng benchmark đại diện hơn trước khi chốt hệ thống cho production.
